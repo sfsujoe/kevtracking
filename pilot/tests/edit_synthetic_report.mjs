@@ -31,11 +31,35 @@ if (mode==='legacy-set') {
   guide.getCell(versionRow,1).values=[[4]];
   rows=sheet.getUsedRange().values; headers=rows[7];
 }
+if (mode==='legacy-import-edits') {
+  // Recreate a schema 5 workbook with the old OS heading and patch-only history.
+  const osColumn=headers.indexOf('OS Version / Build');
+  sheet.getCell(7,osColumn).values=[['OS Build']];
+  const history=wb.worksheets.getItem('History'), historyRows=history.getUsedRange().values;
+  const historyOS=historyRows[7].indexOf('OS Version / Build');
+  const historyId=historyRows[7].indexOf('DeviceId');
+  history.getCell(7,historyOS).values=[['OS Build']];
+  for (let i=8;i<historyRows.length;i++) {
+    if (historyRows[i][historyId]==='zero' && historyRows[i][historyOS]) history.getCell(i,historyOS).values=[['1']];
+  }
+  const guide=wb.worksheets.getItem('Guide');
+  const versionRow=guide.getUsedRange().values.findIndex(row=>row[0]==='Schema version');
+  guide.getCell(versionRow,1).values=[[5]];
+  rows=sheet.getUsedRange().values; headers=rows[7];
+}
 for (let i=8;i<rows.length;i++) {
   const id=rows[i][headers.indexOf('DeviceId')];
   if (!['steady','zero','absent'].includes(id)) continue;
   const set=(name,value)=>{sheet.getCell(i,headers.indexOf(name)).values=[[value]];};
-  if (mode==='clear') {
+  if (mode==='legacy-import-edits') {
+    if (id==='steady') {
+      for (const name of ['Device','OS','OS Build','Exposure','Recent users','Overdue KEVs',
+                          'All KEVs','Discovered vulnerabilities','Critical vulnerabilities',
+                          'High vulnerabilities','Previous overdue','Previous vulnerabilities']) set(name,'wrong');
+      sheet.getCell(i,headers.indexOf('OS Build')).formulas=[['=999']];
+      set('Notes','Manual note survives imported edits'); set('ServiceNow tickets','');
+    }
+  } else if (mode==='clear') {
     if (id==='steady') {
       set('SFSU Tag',''); set('Remediation status','');
     }

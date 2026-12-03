@@ -40,7 +40,7 @@ for old in before:
         assert old[field]==new[field],(field,old['DeviceId'])
     assert old.get('KEV Change',old.get('Change',''))==new['KEV Change']
     assert new['Previous vulnerabilities']==old.get('Previous vulnerabilities','')
-    assert new['OS Build']==p.format_os_build(source[new['DeviceId']])
+    assert new['OS Version / Build']==p.format_os_build(source[new['DeviceId']])
     assert not {'Escalation reason','Last reviewed','Review','Identity match'}.intersection(new)
     d=source[new['DeviceId']]
     assert new['Recent users']==p.format_recent_users(d.get('RecentUsers',''),d.get('OSPlatform',''))
@@ -51,7 +51,7 @@ old_guide={r['Item']:r['Details'] for r in p.table_records(original['Guide'],'It
 new_guide={r['Item']:r['Details'] for r in p.table_records(updated['Guide'],'Item')}
 for field in ('Report date','Previous report date','Defender source'):
     assert old_guide[field]==new_guide[field]
-assert new_guide['Schema version']==5
+assert new_guide['Schema version']==6
 assert new_guide['Editing model']=='Weekly report'
 register,_,_,history,changes=p.load_saved_state(updated)
 assert not changes

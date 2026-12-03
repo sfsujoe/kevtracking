@@ -118,7 +118,7 @@ class PublicImportTests(unittest.TestCase):
         self.assertEqual({r['device']['DeviceId'] for r in result['report']}, {'000abc','non-kev','zero'})
         self.assertEqual(result['summary']['reportDevices'],3)
         self.assertEqual(result['summary']['overdue'],1)
-        self.assertEqual(result['schemaVersion'],5)
+        self.assertEqual(result['schemaVersion'],6)
 
     def test_os_build_is_optional_text_with_an_optional_revision(self):
         for source,expected in [({},''),({'OSBuild':22631},'22631'),
@@ -129,7 +129,27 @@ class PublicImportTests(unittest.TestCase):
                 self.assertEqual(p.format_os_build(source),expected)
         result=p.prepare(self.write([dict(self.row,OSBuild='22631',OsBuildRevision='0042')]),'2026-11-23')
         self.assertEqual(result['report'][0]['osBuild'],'22631.0042')
-        self.assertEqual(result['history'][0]['OS Build'],'22631.0042')
+        self.assertEqual(result['history'][0]['OS Version / Build'],'22631.0042')
+
+    def test_mac_release_versions_include_split_patches_without_duplication(self):
+        cases=[({'OSVersion':'15.3','OSBuild':1},'15.3.1'),
+               ({'OSVersion':'15.3','OSBuild':1.0},'15.3.1'),
+               ({'OSVersion':'15.7.8','OSBuild':'8'},'15.7.8'),
+               ({'OSVersion':'15.7.8','OSBuild':'9'},'15.7.8'),
+               ({'OSVersion':'10.15','OSBuild':'7'},'10.15.7'),
+               ({'OSVersion':'26.1','OSBuild':'0'},'26.1.0'),
+               ({'OSVersion':'15.3','OSBuild':''},'15.3'),
+               ({'OSVersion':'15.3','OSBuild':'invalid'},'15.3'),
+               ({'OSVersion':'15.3'},'15.3'),
+               ({'OSBuild':'8'},''), ({},'')]
+        for platform in ('macOS','MacOS','OSX'):
+            for fields,expected in cases:
+                with self.subTest(platform=platform,fields=fields):
+                    record=dict(self.row,OSPlatform=platform,**fields)
+                    result=p.prepare(self.write([record]),'2026-11-23')
+                    self.assertEqual(result['report'][0]['osBuild'],expected)
+                    self.assertEqual(result['history'][0]['OS Version / Build'],expected)
+                    self.assertEqual(result['records'][0].get('OSVersion'),fields.get('OSVersion'))
 
 
 class UserLabelTests(unittest.TestCase):

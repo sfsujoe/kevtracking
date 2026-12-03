@@ -51,7 +51,10 @@ class PortableReportTests(unittest.TestCase):
                 if with_counts:
                     counts=(0,0,0) if row['DeviceId']=='clean' else (4,1,1) if name=='week3' and row['DeviceId']=='zero' else (12,3,4) if name=='week3' else (8,2,3)
                     row.update(zip(p.VULNERABILITY_COLUMNS,counts))
-                    row.update(OSPlatform='Windows11',OSBuild='22631',OsBuildRevision='0042')
+                    row.update(OSPlatform='Windows11',OSVersion='10.0.22631',OSBuild='22631',OsBuildRevision='0042')
+                    if row['DeviceId']=='zero':
+                        row.update(OSPlatform='macOS',OSVersion='15.7.8' if name=='week3' else '15.3',
+                                   OSBuild='8' if name=='week3' else '1',OsBuildRevision='')
             with target.open('w',newline='',encoding='utf-8-sig') as stream:
                 writer=csv.DictWriter(stream,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
             return target
@@ -116,7 +119,8 @@ fs.rename = async (source, destination) => {
         self.assertEqual([weekly(book)['zero'][c] for c in p.VULNERABILITY_COLUMNS.values()],[8,2,3])
         self.assertEqual(weekly(book)['zero']['Overdue KEVs'],0)
         self.assertEqual(weekly(book)['steady']['SFSU Tag'],'000123')
-        self.assertEqual(weekly(book)['steady']['OS Build'],'22631.0042')
+        self.assertEqual(weekly(book)['steady']['OS Version / Build'],'22631.0042')
+        self.assertEqual(weekly(book)['zero']['OS Version / Build'],'15.3.1')
         self.assertEqual(weekly(book)['steady']['Previous vulnerabilities'],'')
         self.assertEqual(weekly(book)['steady']['Vulnerability change'],'')
         self.assertEqual(weekly(book)['steady']['KEV Change'],0)
@@ -127,13 +131,23 @@ fs.rename = async (source, destination) => {
         self.assertEqual(len(first_history),3)
         self.assertTrue(all(h['Discovered vulnerabilities']=='' for h in first_history))
         env.pop('KEV_SKIP_PREVIEW')
-        third=refresh(export('week3',[('steady',1),('zero',1),('absent',1),('fresh',1),('vuln-only',0),('clean',0)]),'2026-11-16',second)
+        edited_second=root/'edited-schema5.xlsx'
+        run([node,PILOT/'tests/edit_synthetic_report.mjs',second,edited_second,'legacy-import-edits'])
+        third=refresh(export('week3',[('steady',1),('zero',1),('absent',1),('fresh',1),('vuln-only',0),('clean',0)]),'2026-11-16',edited_second)
         env['KEV_SKIP_PREVIEW']='1'
         book=p.read_xlsx(third); rows=weekly(book)
         headers=next(r['values'] for r in book['Weekly report'] if r['values'].get('A')=='Device')
         self.assertEqual([headers[c] for c in ('F','I','J')],list(p.VULNERABILITY_COLUMNS.values()))
         self.assertEqual([headers[c] for c in ('T','U','V','W')],['SFSU Tag','AT Tag','Serial No.','DeviceId'])
-        self.assertEqual([headers[c] for c in ('D','G','H','R','S')],['KEV Change','Previous vulnerabilities','Vulnerability change','OS','OS Build'])
+        self.assertEqual([headers[c] for c in ('D','G','H','R','S')],['KEV Change','Previous vulnerabilities','Vulnerability change','OS','OS Version / Build'])
+        self.assertNotIn('OS Build',headers.values())
+        self.assertEqual(rows['zero']['OS Version / Build'],'15.7.8')
+        self.assertEqual(rows['steady']['Device'],'host-steady')
+        self.assertEqual(rows['steady']['Notes'],'Manual note survives imported edits')
+        self.assertEqual(rows['steady']['ServiceNow tickets'],'')
+        legacy_history=p.table_records(book['History'],'Report date')
+        self.assertTrue(any(h['DeviceId']=='zero' and h['OS Build']=='1' for h in legacy_history))
+        self.assertTrue(any(h['DeviceId']=='zero' and h['OS Version / Build']=='15.7.8' for h in legacy_history))
         self.assertTrue(all(c not in headers.values() for c in ('Change','Escalation reason','Last reviewed','Review','Identity match')))
         self.assertEqual([rows['steady'][c] for c in ('Previous vulnerabilities','Vulnerability change')],[8,4])
         self.assertEqual([rows['zero'][c] for c in ('Previous vulnerabilities','Vulnerability change')],[8,-4])
@@ -194,7 +208,7 @@ fs.rename = async (source, destination) => {
         # New utility must still accept an old export after a fully populated report.
         older_source=refresh(export('old-export',[('steady',1)],with_counts=False),'2026-11-30',final)
         older_row=weekly(p.read_xlsx(older_source))['steady']
-        self.assertEqual([older_row[c] for c in ('Discovered vulnerabilities','Previous vulnerabilities','Vulnerability change','OS Build')],['',12,'',''])
+        self.assertEqual([older_row[c] for c in ('Discovered vulnerabilities','Previous vulnerabilities','Vulnerability change','OS Version / Build')],['',12,'',''])
         self.assertTrue(any(h['Event']=='Saved edits' and h['DeviceId']=='steady' and h['SFSU Tag']==''
                             for h in p.table_records(book['History'],'Report date')))
         self.assertFalse((deploy/'scripts/__pycache__').exists())

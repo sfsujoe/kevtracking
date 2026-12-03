@@ -53,7 +53,7 @@ function section(sheet, title, note, headers, rows, tableName) {
 
 const vulnerabilityFields=['DiscoveredVulnerabilities','CriticalVulnerabilities','HighVulnerabilities'];
 const vulnerabilityHeaders=['Discovered vulnerabilities','Critical vulnerabilities','High vulnerabilities'];
-const reportHeaders = ['Device','Overdue KEVs','Previous overdue','KEV Change','All KEVs','Discovered vulnerabilities','Previous vulnerabilities','Vulnerability change','Critical vulnerabilities','High vulnerabilities','Recent users','Remediation status','ServiceNow tickets','Escalation','Circumstances','Notes','Exposure','OS','OS Build','SFSU Tag','AT Tag','Serial No.','DeviceId'];
+const reportHeaders = ['Device','Overdue KEVs','Previous overdue','KEV Change','All KEVs','Discovered vulnerabilities','Previous vulnerabilities','Vulnerability change','Critical vulnerabilities','High vulnerabilities','Recent users','Remediation status','ServiceNow tickets','Escalation','Circumstances','Notes','Exposure','OS','OS Version / Build','SFSU Tag','AT Tag','Serial No.','DeviceId'];
 const byId=new Map(payload.tracking.filter(t=>t.DeviceId).map(t=>[t.DeviceId.toLowerCase(),t]));
 const reportRows = payload.report.map(({device:d,previous,previousVulnerabilities,recentUsers,osBuild}) => {
   const t=byId.get(d.DeviceId.toLowerCase());
@@ -141,7 +141,7 @@ history.getRange(`N${START}:N${historyLast}`).setNumberFormat('mm/dd/yy');
 history.getRange(`Q${START}:Q${historyLast}`).setNumberFormat('mm/dd/yy hh:mm:ss');
 for (const [sheet,headers,names,end] of [
   [tracking,payload.trackingHeaders,['SFSUTag','ATTag','SerialNo'],trackLast],
-  [history,payload.historyHeaders,['SFSU Tag','AT Tag','Serial No.'],historyLast],
+  [history,payload.historyHeaders,['SFSU Tag','AT Tag','Serial No.','OS Version / Build'],historyLast],
 ]) {
   for (const name of names) {
     const col=column(headers.indexOf(name));
@@ -182,7 +182,7 @@ const guideRows=[
   ['Asset identifiers','SFSU Tag, AT Tag and Serial No. are manual text fields. Blank means no value recorded. Values carry forward by DeviceId from saved weekly reports and are retained in History, including while devices are absent. They are never inferred from Defender or another external source.'],
   ['Device register','Tracking is a hidden internal register. It retains records for devices absent from the current report. Never delete this sheet. Weekly report edits are collected by DeviceId before a new export is merged.'],
   ['History','History records generated snapshots and saved edits observed during refresh. It captures saved state rather than every keystroke. Migrated baseline records reflect data available in the previous workbook; older unavailable states are not reconstructed.'],
-  ['Sorting and imported values','Sort the complete WeeklyReport table normally. Keep each DeviceId attached to its row. Imported device facts are checked against Defender import during refresh; conflicting edits and duplicate IDs stop generation.'],
+  ['Sorting and imported values','Sort the complete WeeklyReport table. Keep each DeviceId attached to its row. Saved edits to imported and calculated report fields are ignored on refresh; fresh export values and comparisons replace them. Missing, unrecognized or duplicate DeviceIds and conflicting manual edits still stop generation. Report upgrades restore imported facts from the saved Defender import.'],
   ['Copies and conflicts','Use the most recent saved working report. A refresh reads one previous workbook. Changes in separate copies are not merged automatically. Disagreements between edited report values and the backing register are flagged.'],
   ['Archived input','The refresh utility archives the previous saved workbook under archive beside the CMD launcher before generating the next report. Existing outputs are never overwritten.'],
   ['Color meanings','Pink rows: new or returning to Weekly report compared with the previous saved Weekly report, including rows newly included when upgrading from an overdue-only report. Devices remain on Weekly report at zero counts. Yellow: Ticket open. Orange: In progress. Green: recorded Resolved. Blue device/escalation cells: progress is difficult. Status and escalation colors take priority in their cells.'],
@@ -194,7 +194,8 @@ const guideRows=[
   ['Missing records','Absence from an export does not establish remediation. Tracking is retained, including for devices missing from more than one report.'],
   ['Counts and comparisons','The initial Previous overdue column uses Nov 2 legacy counts only where the current full name is unique. Blank means unavailable or ambiguous. Later runs compare by DeviceId against the previous Defender import, including legitimate zero counts.'],
   ['Vulnerability comparison','Previous vulnerabilities is Discovered vulnerabilities for the same DeviceId in the selected previous report export. Vulnerability change is current minus previous; KEV Change is current overdue KEVs minus previous overdue KEVs. Missing observations leave comparisons blank; zero is a valid observation. A device absent from the previous export does not use its older last-known count.'],
-  ['OS Build','Imported OSBuild with OsBuildRevision appended when supplied, stored as text. Older exports without OSBuild remain accepted and display a blank. OSVersion and the OS name are not used to infer a build.'],
+  ['OS Version / Build','macOS: familiar OSVersion release number; append OSBuild as the patch only when OSVersion has two numeric components. Complete versions remain unchanged. Missing patch data is not assumed to be zero; missing OSVersion stays blank. Windows: OSBuild with OsBuildRevision when supplied; missing OSBuild stays blank. Values are text. Older reports with OS Build remain accepted.'],
+  ['Legacy OS history','Existing OS Build history values are preserved in a separate legacy column when present. New snapshots use OS Version / Build. Old patch-only Mac observations are not relabeled as full versions or backfilled.'],
   ['Historic comparison scope','Legacy counts and current device/CVE counts have different grouping. Initial deltas require interpretation and are not proof of patching. The old query itself was not provided.'],
   ['Manual ticket field','The legacy value Manual is preserved as a note, not treated as a ServiceNow incident number.'],
   ['Ticket scope','ServiceNowTickets stores references; multiple references can be separated by semicolons. Device/CVE ticket coverage and live ticket state are not established by this pilot.'],

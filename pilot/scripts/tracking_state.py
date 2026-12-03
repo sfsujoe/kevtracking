@@ -2,6 +2,7 @@
 import copy
 import datetime as dt
 import json
+import re
 import uuid
 
 MANUAL_COLUMNS = {
@@ -30,7 +31,7 @@ HISTORY_HEADERS = ['Report date', 'Device', 'Status', 'ServiceNow tickets', 'Ove
                    'OverdueCves', 'TrackingKey', 'SFSU Tag', 'AT Tag', 'Serial No.',
                    'Weekly appearance']
 HISTORY_HEADERS += list(VULNERABILITY_COLUMNS.values())
-HISTORY_HEADERS += ['OS Build', 'Previous vulnerabilities']
+HISTORY_HEADERS += ['OS Version / Build', 'Previous vulnerabilities']
 HISTORY_MANUAL = dict(MANUAL_COLUMNS, RemediationStatus='Status')
 
 
@@ -43,7 +44,7 @@ def utc_now():
 
 
 def format_os_build(record):
-    """Keep build identifiers as text; older exports need not supply them."""
+    """Display macOS release versions or imported Windows builds as text."""
     def text(value):
         if value is None:
             return ''
@@ -51,6 +52,14 @@ def format_os_build(record):
             return str(int(value))
         return str(value).strip()
     build = text(record.get('OSBuild'))
+    if norm(record.get('OSPlatform')).startswith(('mac', 'osx')):
+        version = text(record.get('OSVersion'))
+        # Defender can split major.minor and patch between OSVersion and OSBuild.
+        # Complete versions already contain the patch; never append it twice.
+        patch = re.fullmatch(r'(\d+)(?:\.0+)?', build)
+        if re.fullmatch(r'\d+\.\d+', version) and patch:
+            return version + '.' + patch[1]
+        return version
     revision = text(record.get('OsBuildRevision'))
     return build + ('.' + revision if revision else '') if build else ''
 
@@ -127,7 +136,7 @@ def history_rows(tracking, records, snapshot_id, report_date, captured, event, c
         if current:
             row.update({'Overdue KEVs': current['OverdueKEVs'], 'All KEVs': current['KEVCount'],
                         'KEVs': current['KEVs'], 'OverdueCves': current.get('OverdueCves', ''),
-                        'OS Build': format_os_build(current)})
+                        'OS Version / Build': format_os_build(current)})
             row.update({column: current.get(field, '') for field, column in VULNERABILITY_COLUMNS.items()})
         for field, column in HISTORY_MANUAL.items():
             row[column] = t[field]
@@ -145,7 +154,7 @@ def collect_saved_edits(tracking, weekly, records, history, guide, formula_field
     formula_fields = formula_fields or {}
     history = copy.deepcopy(history)
     version = str(guide.get('Schema version', ''))
-    modern = version in ('2', '3', '4', '5')
+    modern = version in ('2', '3', '4', '5', '6')
     snapshot_id = str(guide.get('Snapshot id') or uuid.uuid4())
     baselines = {}
     if modern:
@@ -168,14 +177,8 @@ def collect_saved_edits(tracking, weekly, records, history, guide, formula_field
             raise ValueError('Weekly report contains a missing or unrecognized DeviceId; restore the original device identity')
         if device_id in weekly_by_id:
             raise ValueError('Duplicate DeviceId in Weekly report; resolve conflicting or copied rows before refreshing')
-        original = source[device_id]
-        for column, field in [('Device', 'DeviceName'), ('Overdue KEVs', 'OverdueKEVs'),
-                              ('All KEVs', 'KEVCount'), ('Exposure', 'ExposureLevel'), ('OS', 'OSPlatform'),
-                              *((column, field) for field, column in VULNERABILITY_COLUMNS.items())]:
-            if column in row and row[column] != original.get(field, ''):
-                raise ValueError(f'Imported field changed for {device_id}: {column}. Edit only the manual report columns.')
-        if 'OS Build' in row and row['OS Build'] != format_os_build(original):
-            raise ValueError(f'Imported field changed for {device_id}: OS Build. Edit only the manual report columns.')
+        # Only manual columns are carried forward. Imported cells (including
+        # old/new OS headings and formulas) are rebuilt from source records.
         weekly_by_id[device_id] = row
     changes = {}
     for t in register:
@@ -209,10 +212,14 @@ def collect_saved_edits(tracking, weekly, records, history, guide, formula_field
 def finalize_snapshot(payload, history, captured=None):
     captured = captured or utc_now()
     payload['tracking'] = seed_register(payload['tracking'], payload['records'], payload['reportDate'])
-    payload['schemaVersion'] = 5
+    payload['schemaVersion'] = 6
     payload['snapshotId'] = str(uuid.uuid4())
     payload['generatedUtc'] = captured
-    payload['historyHeaders'] = HISTORY_HEADERS
+    payload['historyHeaders'] = list(HISTORY_HEADERS)
+    # Preserve original legacy observations, especially Mac patch-only values.
+    # Do not relabel them as full versions or backfill older snapshots.
+    if any('OS Build' in row for row in history):
+        payload['historyHeaders'].append('OS Build')
     generated = history_rows(payload['tracking'], payload['records'],
         payload['snapshotId'], payload['reportDate'], captured, 'Generated',
         appearances={norm(r['device']['DeviceId']): r.get('appearance', '') for r in payload.get('report', [])})

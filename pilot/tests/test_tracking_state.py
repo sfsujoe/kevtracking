@@ -96,16 +96,19 @@ class DirectEditingTests(unittest.TestCase):
     def test_duplicate_and_changed_device_id_fail(self):
         with self.assertRaisesRegex(ValueError,'Duplicate DeviceId in Weekly'):
             self.collect(self.weekly+[copy.deepcopy(self.weekly[0])])
-        weekly=copy.deepcopy(self.weekly);weekly[0]['DeviceId']='unknown'
-        with self.assertRaisesRegex(ValueError,'unrecognized DeviceId'):
-            self.collect(weekly)
+        for value in ('unknown','',None,'two'):
+            weekly=copy.deepcopy(self.weekly);weekly[0]['DeviceId']=value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError,'DeviceId'):
+                self.collect(weekly)
 
-    def test_imported_counts_and_names_cannot_be_overridden(self):
+    def test_imported_counts_and_names_are_ignored(self):
         for field,value in [('Overdue KEVs',0),('All KEVs',999),('Device','another-device'),('Exposure','Low')]:
             with self.subTest(field=field):
                 weekly=copy.deepcopy(self.weekly);weekly[0][field]=value
-                with self.assertRaisesRegex(ValueError,'Imported field changed'):
-                    self.collect(weekly)
+                register,history,changes=self.collect(weekly)
+                self.assertEqual(register,self.register)
+                self.assertEqual(history,self.history)
+                self.assertEqual(changes,{})
 
     def test_blank_defaults_and_zero_note_are_intentional_edits(self):
         weekly=copy.deepcopy(self.weekly)
@@ -258,13 +261,15 @@ class DirectEditingTests(unittest.TestCase):
         self.assertTrue(all(absent[c]=='' for c in s.VULNERABILITY_COLUMNS.values()))
         self.assertEqual(next(t for t in missing['tracking'] if t['DeviceId']=='one')['LastDiscoveredVulnerabilities'],8)
 
-    def test_vulnerability_counts_on_weekly_report_cannot_be_edited(self):
+    def test_vulnerability_count_edits_are_ignored(self):
         for field,column in s.VULNERABILITY_COLUMNS.items():
             with self.subTest(field=field):
                 weekly=copy.deepcopy(self.weekly)
                 weekly[0][column]=999
-                with self.assertRaisesRegex(ValueError,'Imported field changed'):
-                    self.collect(weekly)
+                register,history,changes=self.collect(weekly)
+                self.assertEqual(register,self.register)
+                self.assertEqual(history,self.history)
+                self.assertEqual(changes,{})
 
     def test_removed_weekly_fields_are_retained_across_new_layout_refreshes(self):
         weekly=copy.deepcopy(self.weekly)
@@ -278,7 +283,7 @@ class DirectEditingTests(unittest.TestCase):
         for row in weekly:
             for column in ('Escalation reason','Last reviewed','Identity match'):
                 row.pop(column)
-        for version in (2,3,4,5):
+        for version in (2,3,4,5,6):
             with self.subTest(version=version):
                 guide={'Report date':'2026-11-16','Schema version':version,'Snapshot id':snapshot['snapshotId']}
                 retained,saved,changes=self.collect(weekly,register,history,guide)
@@ -306,11 +311,72 @@ class DirectEditingTests(unittest.TestCase):
                 result=p.prepare('source.csv','2026-11-23','old.xlsx')
             self.assertEqual({r['device']['DeviceId']:r['previousVulnerabilities'] for r in result['report']},expected)
 
-    def test_os_build_edits_are_rejected(self):
-        weekly=copy.deepcopy(self.weekly)
-        weekly[0]['OS Build']='22631.1234'
-        with self.assertRaisesRegex(ValueError,'Imported field changed.*OS Build'):
-            self.collect(weekly)
+    def test_imported_edits_and_formulas_do_not_mask_manual_edits(self):
+        fields=['Device','OS','OS Build','OS Version / Build','Exposure','Recent users',
+                'Overdue KEVs','All KEVs',*s.VULNERABILITY_COLUMNS.values(),
+                'Previous overdue','Previous vulnerabilities','KEV Change','Vulnerability change']
+        for value in ('wrong','',999,'#VALUE!'):
+            weekly=copy.deepcopy(self.weekly)
+            weekly[0].update(dict.fromkeys(fields,value))
+            weekly[0].update({'Notes':'saved note','ServiceNow tickets':''})
+            register,history,changes=self.collect(weekly,formulas={'one':set(fields)})
+            self.assertEqual(register[0]['Notes'],'saved note')
+            self.assertEqual(register[0]['ServiceNowTickets'],'')
+            self.assertEqual(changes,{'one':['ServiceNowTickets','Notes']})
+            self.assertEqual(history[:len(self.history)],self.history)
+            self.assertEqual(history[-1]['Overdue KEVs'],self.records[0]['OverdueKEVs'])
+
+    def test_refresh_rebuilds_imported_values_from_export_for_old_and_new_reports(self):
+        def table(rows):
+            headers=dict(zip(('A','B','C','D','E','F','G','H','I','J','K','L','M','N','O',
+                              'P','Q','R','S','T','U','V','W','X','Y','Z','AA','AB','AC',
+                              'AD','AE','AF','AG','AH','AI','AJ','AK','AL'),rows[0]))
+            return [{'row':8,'values':headers}]+[
+                {'row':i,'values':{col:row.get(key,'') for col,key in headers.items()}}
+                for i,row in enumerate(rows,9)]
+        prior=[dict(r,OSBuild='1',OSVersion='15.3',DiscoveredVulnerabilities=8,
+                    CriticalVulnerabilities=2,HighVulnerabilities=3) for r in self.records]
+        current=[dict(r,OSBuild='8',OSVersion='15.7.8',OverdueKEVs=0,
+                      DiscoveredVulnerabilities=10,CriticalVulnerabilities=2,HighVulnerabilities=3)
+                 for r in self.records]
+        for version in (2,3,4,5,6):
+            weekly=copy.deepcopy(self.weekly)
+            weekly[1].update({'Notes':'retain Mac note','ServiceNow tickets':'',
+                              'OS Build' if version<6 else 'OS Version / Build':'edited',
+                              'Device':'wrong name','OS':'wrong platform','Overdue KEVs':999,
+                              'Discovered vulnerabilities':999,'Previous vulnerabilities':999})
+            guide=dict(self.guide,**{'Schema version':version})
+            book={'Tracking':table(self.register),'Defender import':table(prior),
+                  'Weekly report':table(weekly),'History':table(self.history),
+                  'Guide':table([{'Item':k,'Details':v} for k,v in guide.items()])}
+            with self.subTest(version=version), patch.object(p,'read_export',return_value=current), \
+                 patch.object(p,'read_xlsx',return_value=book):
+                result=p.prepare('fresh.csv','2026-11-16','saved.xlsx')
+            mac=next(r for r in result['report'] if r['device']['DeviceId']=='two')
+            self.assertEqual(mac['osBuild'],'15.7.8')
+            self.assertEqual(mac['device'],current[1])
+            self.assertEqual(mac['previous'],1)
+            self.assertEqual(mac['previousVulnerabilities'],8)
+            manual=next(t for t in result['tracking'] if t['DeviceId']=='two')
+            self.assertEqual(manual['Notes'],'retain Mac note')
+            self.assertEqual(manual['ServiceNowTickets'],'')
+
+    def test_legacy_os_history_is_preserved_without_backfilling_versions(self):
+        history=copy.deepcopy(self.history)
+        for row in history:
+            row.pop('OS Version / Build')
+            row['OS Build']='8' if row['DeviceId']=='two' else '22631.0042'
+        original=copy.deepcopy(history)
+        records=[dict(r,OSVersion='15.7.9',OSBuild='9') for r in self.records]
+        result=s.finalize_snapshot(dict(tracking=self.register,records=records,
+                                       reportDate='2026-11-16'),history)
+        self.assertEqual(history,original)
+        self.assertEqual(result['history'][:len(history)],original)
+        self.assertIn('OS Build',result['historyHeaders'])
+        self.assertIn('OS Version / Build',result['historyHeaders'])
+        mac=next(h for h in result['history'][len(history):] if h['DeviceId']=='two')
+        self.assertEqual(mac['OS Version / Build'],'15.7.9')
+        self.assertNotIn('OS Build',mac)
 
     def test_reformat_preserves_comparison_period_and_legacy_unknowns(self):
         records=[dict(d,DiscoveredVulnerabilities=12,CriticalVulnerabilities=3,HighVulnerabilities=4)
