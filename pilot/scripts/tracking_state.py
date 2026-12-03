@@ -30,6 +30,7 @@ HISTORY_HEADERS = ['Report date', 'Device', 'Status', 'ServiceNow tickets', 'Ove
                    'OverdueCves', 'TrackingKey', 'SFSU Tag', 'AT Tag', 'Serial No.',
                    'Weekly appearance']
 HISTORY_HEADERS += list(VULNERABILITY_COLUMNS.values())
+HISTORY_HEADERS += ['OS Build', 'Previous vulnerabilities']
 HISTORY_MANUAL = dict(MANUAL_COLUMNS, RemediationStatus='Status')
 
 
@@ -39,6 +40,19 @@ def norm(value):
 
 def utc_now():
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+
+
+def format_os_build(record):
+    """Keep build identifiers as text; older exports need not supply them."""
+    def text(value):
+        if value is None:
+            return ''
+        if isinstance(value, float) and value.is_integer():
+            return str(int(value))
+        return str(value).strip()
+    build = text(record.get('OSBuild'))
+    revision = text(record.get('OsBuildRevision'))
+    return build + ('.' + revision if revision else '') if build else ''
 
 
 def normalize_manual(field, value):
@@ -112,7 +126,8 @@ def history_rows(tracking, records, snapshot_id, report_date, captured, event, c
                     'Changed fields': ', '.join(MANUAL_COLUMNS[f] for f in changes.get(key, [])) if changes else ''})
         if current:
             row.update({'Overdue KEVs': current['OverdueKEVs'], 'All KEVs': current['KEVCount'],
-                        'KEVs': current['KEVs'], 'OverdueCves': current.get('OverdueCves', '')})
+                        'KEVs': current['KEVs'], 'OverdueCves': current.get('OverdueCves', ''),
+                        'OS Build': format_os_build(current)})
             row.update({column: current.get(field, '') for field, column in VULNERABILITY_COLUMNS.items()})
         for field, column in HISTORY_MANUAL.items():
             row[column] = t[field]
@@ -130,7 +145,7 @@ def collect_saved_edits(tracking, weekly, records, history, guide, formula_field
     formula_fields = formula_fields or {}
     history = copy.deepcopy(history)
     version = str(guide.get('Schema version', ''))
-    modern = version in ('2', '3', '4')
+    modern = version in ('2', '3', '4', '5')
     snapshot_id = str(guide.get('Snapshot id') or uuid.uuid4())
     baselines = {}
     if modern:
@@ -159,6 +174,8 @@ def collect_saved_edits(tracking, weekly, records, history, guide, formula_field
                               *((column, field) for field, column in VULNERABILITY_COLUMNS.items())]:
             if column in row and row[column] != original.get(field, ''):
                 raise ValueError(f'Imported field changed for {device_id}: {column}. Edit only the manual report columns.')
+        if 'OS Build' in row and row['OS Build'] != format_os_build(original):
+            raise ValueError(f'Imported field changed for {device_id}: OS Build. Edit only the manual report columns.')
         weekly_by_id[device_id] = row
     changes = {}
     for t in register:
@@ -192,11 +209,18 @@ def collect_saved_edits(tracking, weekly, records, history, guide, formula_field
 def finalize_snapshot(payload, history, captured=None):
     captured = captured or utc_now()
     payload['tracking'] = seed_register(payload['tracking'], payload['records'], payload['reportDate'])
-    payload['schemaVersion'] = 4
+    payload['schemaVersion'] = 5
     payload['snapshotId'] = str(uuid.uuid4())
     payload['generatedUtc'] = captured
     payload['historyHeaders'] = HISTORY_HEADERS
-    payload['history'] = list(history) + history_rows(payload['tracking'], payload['records'],
+    generated = history_rows(payload['tracking'], payload['records'],
         payload['snapshotId'], payload['reportDate'], captured, 'Generated',
         appearances={norm(r['device']['DeviceId']): r.get('appearance', '') for r in payload.get('report', [])})
+    comparisons = {norm(r['device']['DeviceId']): r.get('previousVulnerabilities')
+                   for r in payload.get('report', [])}
+    for row in generated:
+        row['Previous vulnerabilities'] = comparisons.get(norm(row['DeviceId']))
+        if row['Previous vulnerabilities'] is None:
+            row['Previous vulnerabilities'] = ''
+    payload['history'] = list(history) + generated
     return payload

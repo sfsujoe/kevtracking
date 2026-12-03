@@ -1,10 +1,10 @@
 # KEV reporting runbook
 
-Updated: 2026-11-16
+Updated: 2026-12-03
 Repository: [sfsujoe/kevtracking](https://github.com/sfsujoe/kevtracking)
-Baseline before this update: `2cbbee8` on `main`.
+Baseline before this update: `9f6b843` on `main`.
 
-Current implementation: all exported devices with Discovered/Critical/High vulnerability counts, backward-compatible history, portable CMD/scripts layout, unset status shown as **—**, pink new/returning rows, manual asset identifiers and export-diagnostic moves across filesystem boundaries.
+Current implementation: simplified Weekly report with KEV Change, Previous vulnerabilities, Vulnerability change and OS Build; retained legacy fields and backward-compatible history; all exported devices including zero counts; portable CMD/scripts layout and manual asset identifiers.
 
 ## Purpose and current state
 
@@ -39,7 +39,9 @@ The report date is a label for the run. Changing it does **not** retrieve histor
 | **Guide** | Run metadata, definitions and workflow guidance. |
 | **Tracking** (hidden) | Persistent register and comparison baseline, including absent devices. Leave it to the utility. |
 
-Editable fields on **Weekly report** are **Remediation status**, **ServiceNow tickets**, **Escalation**, **Escalation reason**, **Circumstances**, **Notes**, **Last reviewed**, **Identity match**, **SFSU Tag**, **AT Tag** and **Serial No.** Their headers are amber; body cells are amber unless another highlight applies. Identity match should change only after someone verifies a migrated association. Last reviewed is entered manually; use an Excel date or `yyyy-MM-dd`. Multiple ticket references can be separated with semicolons.
+Editable fields on **Weekly report** are **Remediation status**, **ServiceNow tickets**, **Escalation**, **Circumstances**, **Notes**, **SFSU Tag**, **AT Tag** and **Serial No.** Their headers are amber; body cells are amber unless another highlight applies. Multiple ticket references can be separated with semicolons.
+
+Escalation reason, Last reviewed, Review and Identity match are removed from Weekly report. Legacy reasons, review dates and identity values remain in Tracking and History. Saved changes to those fields in an older report are collected before migration; their absence in the new layout does not clear them. Use Circumstances or Notes for escalation explanations. Ask the report maintainer to investigate identity exceptions; Weekly report no longer offers an identity dropdown.
 
 **SFSU Tag → AT Tag → Serial No.** appear together immediately before DeviceId. Enter these values manually. They are stored as text to preserve leading zeros and remain blank when no value is recorded. The utility carries them forward only from saved weekly reports by DeviceId, preserves intentional clearing and records the saved values in History, including while devices are absent. It never infers asset identifiers from Defender or any other external export. Older workbooks without these columns start with blank asset fields.
 
@@ -49,19 +51,21 @@ Editable fields on **Weekly report** are **Remediation status**, **ServiceNow ti
 | `Ticket open` | Yellow; enter the ServiceNow reference. |
 | `In progress` | Orange; remediation is actively progressing. |
 | `Resolved` | Green; recorded resolution still needs to agree with fresh Defender evidence. |
-| Escalation = `Yes` | Blue device/escalation cells; progress is difficult. Add a reason. This is independent of status, so both colors can appear. |
+| Escalation = `Yes` | Blue device/escalation cells; progress is difficult. Explain in Circumstances or Notes. This is independent of status, so both colors can appear. |
 | New or returning device | Pink row when absent from the previous saved Weekly report. Upgrading from an overdue-only report can introduce previously excluded devices. Status and escalation colors take priority in their cells. On a first report, all rows are new. |
 
 Change the values to control colors. Manually applied fill colors are not tracking inputs. Clearing a manual field intentionally clears its carried-forward value. Sort the **entire table**, keeping DeviceId and imported facts with their row. Do not replace identifiers, edit imported counts or remove workbook sheets/headers to change report scope; use Excel filters instead.
 
-Colors and the row **Review** formula respond to edits in Excel. Imported facts, comparisons, the hidden register, History and the separate Review queue update when the utility next processes the saved workbook. History is a refresh-time record, not an audit of every Excel edit or an authenticated editor log.
+Status and escalation colors respond to edits in Excel. The removed row Review formula no longer provides immediate messages. Imported facts, comparisons, the hidden register, History and the separate Review queue update when the utility next processes the saved workbook. There is no required escalation-reason prompt. History is a refresh-time record, not an audit of every Excel edit or an authenticated editor log.
 
 Recent users are formatted as `912345678 (Example User), macusername, localusername` when the source provides the necessary identity information. These are recent logons, not a verified device owner. **Exposure** is the imported Defender `ExposureLevel`, a broader assessment than the device's KEV count; see Guide for the implementation's documented interpretation.
 
 ## Identity, counts and history rules
 
 - Normal carry-forward uses **DeviceId**. A new DeviceId with the same hostname does not automatically inherit the previous device's tickets or notes. Some original annotations were migrated by unique name and require identity review.
-- Counts represent unique device/vulnerability IDs across affected software. The Weekly report ranks overdue findings first; **All KEVs** includes KEVs that are not yet overdue. The new **Discovered vulnerabilities**, **Critical vulnerabilities** and **High vulnerabilities** columns immediately follow All KEVs. Critical and High are separate subsets using the highest reported severity per device/vulnerability.
+- Counts represent unique device/vulnerability IDs across affected software. The Weekly report ranks overdue findings first; **All KEVs** includes KEVs that are not yet overdue. It is followed by **Discovered vulnerabilities → Previous vulnerabilities → Vulnerability change → Critical vulnerabilities → High vulnerabilities**. Critical and High are separate subsets using the highest reported severity per device/vulnerability.
+- **Previous vulnerabilities** uses the same DeviceId in the selected previous report's source export. **Vulnerability change** is current minus previous Discovered vulnerabilities; **KEV Change** is the renamed overdue-KEV delta. Blank means unavailable, never zero. New/returning devices without an observation in the immediately previous export do not use stale register counts. Reformatting preserves saved comparisons and leaves unavailable old comparisons blank.
+- **OS Build**, immediately after OS, displays imported OSBuild plus OsBuildRevision when available, as text. Run the updated query to obtain those fields. Older exports remain accepted with a blank build; OSVersion is not used to infer one. Old historical snapshots are not backfilled with current builds.
 - The expanded source query returns devices found in recent DeviceInfo inventory or current vulnerability data, including devices with no matching vulnerability records. Missing telemetry or changed query visibility may still remove a device. Disappearance preserves its tracking record and is **not** automatic proof of resolution.
 - A device still present in the export remains on Weekly report even when all counts reach zero. Zero means no matching records were returned; it does not prove assessment coverage. Review any open-ticket follow-up.
 - Older reports and KEV exports remain accepted. New count columns missing from older exports or snapshots remain blank (unavailable), never zero or copied from the current snapshot. Older exports retain their original device coverage. Use the updated `DevicesByKEV.kql` to obtain the expanded coverage and all required KEV fields; the standalone design sample queries cannot replace it directly.
@@ -148,7 +152,7 @@ powershell.exe -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass `
 
 At the published baseline, 9 import/user-format tests, 14 tracking/history tests and the GUI checks passed, including from a clean staged source copy. These checks do not validate live tenant connectivity. After changes to workbook generation, also generate a new report and inspect its totals, formulas, editable fields, history and layout. The builder performs reconciliation checks, a formula-error scan and preview rendering.
 
-The current synthetic suite contains 36 Python tests, including the end-to-end portable deployment check. The latter copies only the CMD and scripts to a separate path containing spaces, an ampersand and an apostrophe, then exercises refreshes from another working directory, saved asset edits, absence/return, intentional clearing, report upgrade and generated archives. It also checks saved Excel text formats, status validation, Tracking visibility, missing older counts, observed zero counts and non-KEV device inclusion. Synthetic workbooks and previews remain under `pilot\validation` for inspection. Schema 2 and 3 workbooks are accepted; new reports use schema 4 for the vulnerability counts. Continue processing schema 4 workbooks with the updated utility.
+The synthetic suite covers import validation, tracking/history and portable deployment. The portable check copies only the CMD and scripts to a separate path containing spaces, an ampersand and an apostrophe, then exercises refreshes from another working directory, legacy layout migration, saved edits to removed fields, absence/return, intentional clearing, report upgrade and generated archives. It checks text formats, status validation, Tracking visibility, missing older counts, observed zero counts, vulnerability comparisons, OS builds and non-KEV device inclusion. Synthetic workbooks and previews remain under `pilot\validation` for inspection. Schema 2, 3 and 4 workbooks are accepted; new reports use schema 5. Continue processing new workbooks with the updated utility.
 
 Six Node checks cover export-diagnostic relocation, including simulated `EXDEV`, an absent sidecar and preservation on failures. The portable deployment check also forces `EXDEV` during its first refresh and verifies that diagnostics reach validation and Tracking is hidden before success.
 

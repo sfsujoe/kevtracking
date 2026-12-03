@@ -118,7 +118,18 @@ class PublicImportTests(unittest.TestCase):
         self.assertEqual({r['device']['DeviceId'] for r in result['report']}, {'000abc','non-kev','zero'})
         self.assertEqual(result['summary']['reportDevices'],3)
         self.assertEqual(result['summary']['overdue'],1)
-        self.assertEqual(result['schemaVersion'],4)
+        self.assertEqual(result['schemaVersion'],5)
+
+    def test_os_build_is_optional_text_with_an_optional_revision(self):
+        for source,expected in [({},''),({'OSBuild':22631},'22631'),
+                                ({'OSBuild':'22631','OsBuildRevision':'0042'},'22631.0042'),
+                                ({'OSBuild':22631.0,'OsBuildRevision':0},'22631.0'),
+                                ({'OsBuildRevision':'42','OSVersion':'10.0.22631'},'')]:
+            with self.subTest(source=source):
+                self.assertEqual(p.format_os_build(source),expected)
+        result=p.prepare(self.write([dict(self.row,OSBuild='22631',OsBuildRevision='0042')]),'2026-11-23')
+        self.assertEqual(result['report'][0]['osBuild'],'22631.0042')
+        self.assertEqual(result['history'][0]['OS Build'],'22631.0042')
 
 
 class UserLabelTests(unittest.TestCase):

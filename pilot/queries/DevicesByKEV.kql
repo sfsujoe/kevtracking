@@ -23,7 +23,7 @@ let LatestDeviceInfo = (
     | where Timestamp between (ContextWindowStartUtc .. ReportAsOfUtc) and isnotempty(DeviceId)
     | summarize arg_max(Timestamp, *) by DeviceId
     | project DeviceId, InfoDeviceName=DeviceName, InfoOSPlatform=OSPlatform,
-              InfoOSVersion=OSVersion, DeviceInfoLastSeen=Timestamp, MachineGroup,
+              InfoOSVersion=OSVersion, OSBuild, OsBuildRevision, DeviceInfoLastSeen=Timestamp, MachineGroup,
               IsInternetFacing, ExposureLevel, AssetValue
 );
 let LatestIdentityInfo = (
@@ -107,7 +107,7 @@ DeviceCounts
 | extend AlertsLast30Days=coalesce(AlertsLast30Days, 0),
          ReportAsOfUtc=ReportAsOfUtc, ContextWindowStartUtc=ContextWindowStartUtc,
          CveListTruncated=(KEVCount > array_length(KEVs) or OverdueKEVs > array_length(OverdueCves))
-| project DeviceId, DeviceName, OSPlatform, OSVersion, MachineGroup,
+| project DeviceId, DeviceName, OSPlatform, OSVersion, OSBuild, OsBuildRevision, MachineGroup,
           IsInternetFacing, ExposureLevel, AssetValue, DeviceInfoLastSeen,
           KEVCount, KEVs, OverdueKEVs, OverdueCves, RansomwareLinkedKEVs,
           DiscoveredVulnerabilities, CriticalVulnerabilities, HighVulnerabilities,

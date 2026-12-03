@@ -53,12 +53,12 @@ function section(sheet, title, note, headers, rows, tableName) {
 
 const vulnerabilityFields=['DiscoveredVulnerabilities','CriticalVulnerabilities','HighVulnerabilities'];
 const vulnerabilityHeaders=['Discovered vulnerabilities','Critical vulnerabilities','High vulnerabilities'];
-const reportHeaders = ['Device','Overdue KEVs','Previous overdue','Change','All KEVs',...vulnerabilityHeaders,'Recent users','Remediation status','ServiceNow tickets','Escalation','Escalation reason','Circumstances','Notes','Last reviewed','Review','Exposure','OS','Identity match','SFSU Tag','AT Tag','Serial No.','DeviceId'];
+const reportHeaders = ['Device','Overdue KEVs','Previous overdue','KEV Change','All KEVs','Discovered vulnerabilities','Previous vulnerabilities','Vulnerability change','Critical vulnerabilities','High vulnerabilities','Recent users','Remediation status','ServiceNow tickets','Escalation','Circumstances','Notes','Exposure','OS','OS Build','SFSU Tag','AT Tag','Serial No.','DeviceId'];
 const byId=new Map(payload.tracking.filter(t=>t.DeviceId).map(t=>[t.DeviceId.toLowerCase(),t]));
-const reportRows = payload.report.map(({device:d,previous,recentUsers}) => {
+const reportRows = payload.report.map(({device:d,previous,previousVulnerabilities,recentUsers,osBuild}) => {
   const t=byId.get(d.DeviceId.toLowerCase());
   if (!t) throw new Error('Device is missing from the register: '+d.DeviceId);
-  return [d.DeviceName,d.OverdueKEVs,previous,null,d.KEVCount,...vulnerabilityFields.map(field=>d[field]??null),recentUsers||'',t.RemediationStatus,t.ServiceNowTickets,t.NeedsEscalation,t.EscalationReason,t.Circumstances,t.Notes,t.LastReviewed,null,d.ExposureLevel||'',d.OSPlatform||'',t.IdentityMatch,t.SFSUTag||'',t.ATTag||'',t.SerialNo||'',d.DeviceId];
+  return [d.DeviceName,d.OverdueKEVs,previous,null,d.KEVCount,d.DiscoveredVulnerabilities??null,previousVulnerabilities??null,null,d.CriticalVulnerabilities??null,d.HighVulnerabilities??null,recentUsers||'',t.RemediationStatus,t.ServiceNowTickets,t.NeedsEscalation,t.Circumstances,t.Notes,d.ExposureLevel||'',d.OSPlatform||'',osBuild||'',t.SFSUTag||'',t.ATTag||'',t.SerialNo||'',d.DeviceId];
 });
 section(report,'Vulnerabilities by device',`${payload.reportDate}. Previous: ${payload.previousDate || 'unavailable'}. All exported devices, including zero counts. Blank vulnerability counts mean unavailable.`,reportHeaders,reportRows,'WeeklyReport');
 report.tabColor='#243E55';
@@ -73,9 +73,9 @@ report.getRange('A5').format.wrapText=true;
 report.getRange('D5').format.wrapText=true;
 report.getRange('G5').format.wrapText=true;
 report.getRange('A5:H5').format.rowHeight=34;
-report.getRange('A6').values=[['Edit J:P and T:W (amber headers). Pink rows are new or returning. Save and close before the next refresh.']];
+report.getRange('A6').values=[['Edit L:P and T:V (amber headers). Pink rows are new or returning. Save and close before the next refresh.']];
 report.getRange('A6').format.font={name:'Arial',size:10,italic:true,color:'#526779'};
-for (const range of ['J8:P8','T8:W8']) report.getRange(range).format.font.color='#FFE3A1';
+for (const range of ['L8:P8','T8:V8']) report.getRange(range).format.font.color='#FFE3A1';
 
 section(tracking,'Device register','Internal register. Edit the Weekly report; saved edits are reconciled on refresh. Absent devices remain here.',payload.trackingHeaders,payload.tracking.map(t=>payload.trackingHeaders.map(h=>h==='LastObservedReportDate'?dateValue(t[h]):t[h]??'')),'DeviceTracking');
 tracking.tabColor='#B78326';
@@ -87,30 +87,29 @@ tracking.getRange(`I${START}:I${trackLast}`).setNumberFormat('mm/dd/yy');
 tracking.getRange(`N${START}:N${trackLast}`).setNumberFormat('mm/dd/yy');
 
 if (count) {
-  report.getRange(`J${START}:P${last}`).format.fill='#FFF2CC';
-  report.getRange(`T${START}:W${last}`).format.fill='#FFF2CC';
-  report.getRange(`U${START}:W${last}`).setNumberFormat('@');
-  report.getRange(`J${START}:J${last}`).dataValidation={rule:{type:'list',values:['—','Ticket open','In progress','Resolved']}};
-  report.getRange(`L${START}:L${last}`).dataValidation={rule:{type:'list',values:['Yes','No']}};
-  report.getRange(`T${START}:T${last}`).dataValidation={rule:{type:'list',values:identityValues}};
-  report.getRange(`P${START}:P${last}`).setNumberFormat('mm/dd/yy');
+  report.getRange(`L${START}:P${last}`).format.fill='#FFF2CC';
+  report.getRange(`T${START}:V${last}`).format.fill='#FFF2CC';
+  report.getRange(`S${START}:V${last}`).setNumberFormat('@');
+  report.getRange(`L${START}:L${last}`).dataValidation={rule:{type:'list',values:['—','Ticket open','In progress','Resolved']}};
+  report.getRange(`N${START}:N${last}`).dataValidation={rule:{type:'list',values:['Yes','No']}};
   const formulas=payload.report.map((entry,i)=>{
-    const r=START+i, shared=payload.records.filter(x=>x.DeviceName.trim().toLowerCase()===entry.device.DeviceName.trim().toLowerCase()).length>1;
+    const r=START+i;
     return [`=IF(ISNUMBER(C${r}),B${r}-C${r},"")`,
-            `=IF(AND(J${r}="Resolved",B${r}>0),"Resolved; overdue KEVs detected",IF(AND(J${r}="Ticket open",K${r}=""),"Ticket number needed",IF(AND(L${r}="Yes",M${r}=""),"Escalation reason needed",IF(OR(T${r}="Unique name match; verify",T${r}="Unverified DeviceId"),"Verify migrated identity",${shared ? '"Shared hostname; use DeviceId"' : `IF(L${r}="Yes","Needs escalation","")` }))))`];
+            `=IF(AND(ISNUMBER(F${r}),ISNUMBER(G${r})),F${r}-G${r},"")`];
   });
   report.getRange(`D${START}:D${last}`).formulas=formulas.map(x=>[x[0]]);
-  report.getRange(`Q${START}:Q${last}`).formulas=formulas.map(x=>[x[1]]);
+  report.getRange(`H${START}:H${last}`).formulas=formulas.map(x=>[x[1]]);
   report.getRange(`B${START}:E${last}`).setNumberFormat('#,##0');
   report.getRange(`D${START}:D${last}`).setNumberFormat('+#,##0;-#,##0;0');
-  report.getRange(`F${START}:H${last}`).setNumberFormat('#,##0');
-  report.getRange(`I${START}:I${last}`).format.wrapText=true;
-  report.getRange(`M${START}:O${last}`).format.wrapText=true;
+  report.getRange(`F${START}:J${last}`).setNumberFormat('#,##0');
+  report.getRange(`H${START}:H${last}`).setNumberFormat('+#,##0;-#,##0;0');
+  report.getRange(`K${START}:K${last}`).format.wrapText=true;
+  report.getRange(`O${START}:P${last}`).format.wrapText=true;
   payload.report.forEach((entry,index)=>{
     const t=byId.get(entry.device.DeviceId.toLowerCase());
-    if (['New','Returning'].includes(entry.appearance)) report.getRange(`A${START+index}:X${START+index}`).format.fill='#F4B6D2';
-    const lines=Math.max(1,Math.ceil((entry.recentUsers||'').length/65),Math.ceil((t.Notes||'').length/45),Math.ceil((t.EscalationReason||'').length/42));
-    if (lines>1) report.getRange(`A${START+index}:X${START+index}`).format.rowHeight=lines*17+8;
+    if (['New','Returning'].includes(entry.appearance)) report.getRange(`A${START+index}:W${START+index}`).format.fill='#F4B6D2';
+    const lines=Math.max(1,Math.ceil((entry.recentUsers||'').length/65),Math.ceil((t.Notes||'').length/45),Math.ceil((t.Circumstances||'').length/24));
+    if (lines>1) report.getRange(`A${START+index}:W${START+index}`).format.rowHeight=lines*17+8;
   });
 }
 
@@ -120,9 +119,8 @@ function statusFormatting(sheet,statusCol,escalationCol,end) {
   sheet.getRange(`${escalationCol}${START}:${escalationCol}${end}`).conditionalFormats.addCustom(`$${escalationCol}${START}="Yes"`,{fill:colors.Blue,font:{bold:true}});
 }
 if (count) {
-  statusFormatting(report,'J','L',last);
-  report.getRange(`A${START}:A${last}`).conditionalFormats.addCustom(`$L${START}="Yes"`,{fill:colors.Blue});
-  report.getRange(`Q${START}:Q${last}`).conditionalFormats.addCustom(`$J${START}="Resolved"`,{fill:'#FFE2DE',font:{color:'#A12718',bold:true}});
+  statusFormatting(report,'L','N',last);
+  report.getRange(`A${START}:A${last}`).conditionalFormats.addCustom(`$N${START}="Yes"`,{fill:colors.Blue});
 }
 statusFormatting(tracking,'C','D',trackLast);
 
@@ -179,7 +177,8 @@ const guideRows=[
   ['Weekly step 3','Double-click Refresh-KEVReport.cmd. Choose the Defender CSV/XLSX export, previous XLSX report, report date, output folder and filename, then Create report. Command-line examples are in Refresh-KEVReport.ps1.'],
   ['Weekly step 4','Review the generated report and Review queue. Save a dated copy. No workbook, source file, or ticket is overwritten by the utility.'],
   ['Runtime','The refresh utility uses the bundled Node.js, Python and artifact-tool installed with Codex on this computer. No cloud connection or tenant credentials are used.'],
-  ['Manual inputs','Edit status, tickets, escalation flag/reason, circumstances, notes, last-reviewed date, identity match, SFSU Tag, AT Tag and Serial No. on Weekly report. Clearing a field is saved as an intentional change. Last reviewed is a manual date.'],
+  ['Manual inputs','Edit status, tickets, escalation flag, circumstances, notes, SFSU Tag, AT Tag and Serial No. on Weekly report. Clearing a field is saved as an intentional change.'],
+  ['Retained legacy fields','Escalation reason, Last reviewed and Identity match are no longer Weekly report inputs. Values and saved edits from older reports are preserved in Tracking and History. Use Circumstances or Notes for escalation explanations.'],
   ['Asset identifiers','SFSU Tag, AT Tag and Serial No. are manual text fields. Blank means no value recorded. Values carry forward by DeviceId from saved weekly reports and are retained in History, including while devices are absent. They are never inferred from Defender or another external source.'],
   ['Device register','Tracking is a hidden internal register. It retains records for devices absent from the current report. Never delete this sheet. Weekly report edits are collected by DeviceId before a new export is merged.'],
   ['History','History records generated snapshots and saved edits observed during refresh. It captures saved state rather than every keystroke. Migrated baseline records reflect data available in the previous workbook; older unavailable states are not reconstructed.'],
@@ -188,12 +187,14 @@ const guideRows=[
   ['Archived input','The refresh utility archives the previous saved workbook under archive beside the CMD launcher before generating the next report. Existing outputs are never overwritten.'],
   ['Color meanings','Pink rows: new or returning to Weekly report compared with the previous saved Weekly report, including rows newly included when upgrading from an overdue-only report. Devices remain on Weekly report at zero counts. Yellow: Ticket open. Orange: In progress. Green: recorded Resolved. Blue device/escalation cells: progress is difficult. Status and escalation colors take priority in their cells.'],
   ['Unset status','— means no remediation status selected. Old Unspecified values and blank status cells become — on refresh. A ticket reference alone does not prove that the ticket is open.'],
-  ['Identity migration',`${payload.tracking.filter(t=>t.IdentityMatch==='Unique name match; verify').length} tracking records have candidate unique-name matches. Verify DeviceId, then choose Verified DeviceId in the Weekly report Identity match column.`],
+  ['Identity migration',`${payload.tracking.filter(t=>t.IdentityMatch==='Unique name match; verify').length} tracking records have candidate unique-name matches. Investigate the Review queue and verify DeviceId with the report maintainer. Identity match is retained internally.`],
   ['Unmatched identities','Unmatched legacy tracking rows retain a blank DeviceId. A later unique name match is a candidate requiring review. Existing populated DeviceIds are never reassigned by hostname.'],
-  ['Resolving an unmatched identity','After verifying the device in Defender, enter its DeviceId and mark Verified DeviceId. If an unannotated row already has that ID, consolidate the tracking fields into that row and remove the duplicate row. Refresh refuses duplicate DeviceIds.'],
+  ['Resolving an unmatched identity','Ask the report maintainer to reconcile unmatched legacy records after verifying the device in Defender. Do not replace Weekly report DeviceIds or delete tracking history. Refresh refuses duplicate DeviceIds.'],
   ['Resolved status','A recorded resolution is retained. Any overdue KEVs still detected create a review flag. No resolution date or ServiceNow closure is invented.'],
   ['Missing records','Absence from an export does not establish remediation. Tracking is retained, including for devices missing from more than one report.'],
   ['Counts and comparisons','The initial Previous overdue column uses Nov 2 legacy counts only where the current full name is unique. Blank means unavailable or ambiguous. Later runs compare by DeviceId against the previous Defender import, including legitimate zero counts.'],
+  ['Vulnerability comparison','Previous vulnerabilities is Discovered vulnerabilities for the same DeviceId in the selected previous report export. Vulnerability change is current minus previous; KEV Change is current overdue KEVs minus previous overdue KEVs. Missing observations leave comparisons blank; zero is a valid observation. A device absent from the previous export does not use its older last-known count.'],
+  ['OS Build','Imported OSBuild with OsBuildRevision appended when supplied, stored as text. Older exports without OSBuild remain accepted and display a blank. OSVersion and the OS name are not used to infer a build.'],
   ['Historic comparison scope','Legacy counts and current device/CVE counts have different grouping. Initial deltas require interpretation and are not proof of patching. The old query itself was not provided.'],
   ['Manual ticket field','The legacy value Manual is preserved as a note, not treated as a ServiceNow incident number.'],
   ['Ticket scope','ServiceNowTickets stores references; multiple references can be separated by semicolons. Device/CVE ticket coverage and live ticket state are not established by this pilot.'],
@@ -204,7 +205,7 @@ const guideRows=[
   ['Alert context','The original IncidentsLast6Months and IncidentNames columns actually count AlertId values and alert titles. They do not describe ServiceNow tickets or unique Defender incidents. The revised KQL uses AlertsLast30Days and AlertTitles.'],
   ['Alert retention','An ago(180d) filter cannot extend retained hunting data. Standard Defender hunting event data is available for up to 30 days unless extended retention is configured. A zero means no matching alert observed in the queried data.'],
   ['Due date boundary','The revised KQL preserves dueDate < export time in UTC. Confirm whether University policy instead treats an item as overdue only after the entire CISA due date has passed.'],
-  ['Refresh behavior','Manual values are edited directly on Weekly report; colors and the row Review formula update immediately. Tracking, History, imported values, comparisons and the Review queue update when the utility processes the saved workbook.'],
+  ['Refresh behavior','Manual values are edited directly on Weekly report; status and escalation colors update immediately. Review messages are on the separate Review sheet and update on refresh, not while typing. Tracking, History, imported values and comparisons update when the utility processes the saved workbook.'],
   ['Automatic identity checks','The refresh fails on duplicate source/Tracking DeviceIds, missing required counts, invalid counts, and malformed CVE arrays. New source DeviceIds get new blank tracking entries.'],
   ['Future integrations','After validating the pilot, replace manual export and ticket-state updates with Microsoft Graph Security and ServiceNow reads. Native ServiceNow Vulnerability Response availability is unconfirmed.'],
   ['Reference: alert schema','https://learn.microsoft.com/en-us/defender-xdr/advanced-hunting-alertevidence-table'],
@@ -220,7 +221,7 @@ guide.getRange(`B${START}:B${START+guideRows.length-1}`).format.verticalAlignmen
 guide.getRange(`B${START+guideRows.findIndex(row=>row[0]==='Generated UTC')}`).setNumberFormat('mm/dd/yy hh:mm:ss');
 
 // Widths reserve the first screen for actionable report fields.
-for (const [col,pixels] of Object.entries({A:290,B:80,C:90,D:65,E:65,F:125,G:115,H:115,I:460,J:125,K:140,L:95,M:280,N:145,O:300,P:115,Q:245,R:85,S:105,T:210,U:125,V:125,W:180,X:320})) report.getRange(`${col}1:${col}${Math.max(last,9)}`).format.columnWidthPx=pixels;
+for (const [col,pixels] of Object.entries({A:290,B:80,C:90,D:85,E:65,F:130,G:130,H:120,I:115,J:115,K:460,L:125,M:140,N:95,O:145,P:300,Q:85,R:105,S:145,T:125,U:125,V:180,W:320})) report.getRange(`${col}1:${col}${Math.max(last,9)}`).format.columnWidthPx=pixels;
 for (const [col,pixels] of Object.entries({A:320,B:290,C:125,D:135,E:260,F:145,G:140,H:270,I:105,J:200,K:95,L:450})) tracking.getRange(`${col}1:${col}${trackLast}`).format.columnWidthPx=pixels;
 source.getRange(`A1:A${sourceLast}`).format.columnWidthPx=320;
 source.getRange(`B1:B${sourceLast}`).format.columnWidthPx=290;
@@ -236,10 +237,13 @@ if (queue.length) {
 for (const [col,pixels] of Object.entries({A:110,B:290,C:125,D:145,E:90,F:80,G:100,H:135,I:260,J:300,K:95,L:280,M:150,N:115,O:320,P:300,Q:180,R:210,S:460,T:460,U:320})) history.getRange(`${col}1:${col}${historyLast}`).format.columnWidthPx=pixels;
 history.getRange(`I${START}:M${historyLast}`).format.wrapText=true;
 history.getRange(`Y1:Y${historyLast}`).format.columnWidthPx=145;
-history.getRange(`A${START}:AB${historyLast}`).format.rowHeight=38;
+history.getRange(`AC${START}:AC${historyLast}`).setNumberFormat('@');
+history.getRange(`AC1:AD${historyLast}`).format.columnWidthPx=145;
+history.getRange(`AD${START}:AD${historyLast}`).setNumberFormat('#,##0');
+history.getRange(`A${START}:AD${historyLast}`).format.rowHeight=38;
 payload.history.forEach((row,index)=>{
   const lines=Math.max(1,Math.ceil((row['Changed fields']||'').length/38),Math.ceil((row.Notes||'').length/45),Math.ceil((row['Escalation reason']||'').length/42));
-  if(lines>2) history.getRange(`A${START+index}:AB${START+index}`).format.rowHeight=lines*17+8;
+  if(lines>2) history.getRange(`A${START+index}:AD${START+index}`).format.rowHeight=lines*17+8;
 });
 report.freezePanes.freezeColumns(1);
 history.freezePanes.freezeColumns(2);
@@ -256,10 +260,15 @@ if (count) {
     const expectedChange=entry.previous===null || entry.previous===undefined ? '' : entry.device.OverdueKEVs-entry.previous;
     if (changes[index][0]!==expectedChange) throw new Error('Previous-count comparison failed, including zero/blank handling.');
   });
-  const vulnerabilityValues=report.getRange(`F${START}:H${last}`).values;
+  const vulnerabilityValues=report.getRange(`F${START}:J${last}`).values;
   payload.report.forEach((entry,index)=>vulnerabilityFields.forEach((field,col)=>{
-    if ((vulnerabilityValues[index][col]??'')!==(entry.device[field]??'')) throw new Error('Vulnerability count changed during workbook generation: '+field);
+    if ((vulnerabilityValues[index][[0,3,4][col]]??'')!==(entry.device[field]??'')) throw new Error('Vulnerability count changed during workbook generation: '+field);
   }));
+  payload.report.forEach((entry,index)=>{
+    const current=entry.device.DiscoveredVulnerabilities, previous=entry.previousVulnerabilities;
+    const expectedChange=typeof current==='number' && typeof previous==='number' ? current-previous : '';
+    if (vulnerabilityValues[index][2]!==expectedChange) throw new Error('Vulnerability comparison failed, including zero/blank handling.');
+  });
 }
 const errors=await wb.inspect({kind:'match',searchTerm:'#REF!|#DIV/0!|#VALUE!|#NAME\\?|#N/A|#NUM!|#NULL!|#SPILL!|#CALC!',options:{useRegex:true,maxResults:50},maxChars:4000,summary:'Formula error scan'});
 const inspect=await wb.inspect({kind:'table',range:'Weekly report!A8:K15',include:'values,formulas',tableMaxRows:8,tableMaxCols:11,maxChars:7000});
@@ -271,7 +280,7 @@ await fs.writeFile(path.join(validationDir,'formula-scan.ndjson'),errors.ndjson)
 await fs.writeFile(path.join(validationDir,'report-inspect.ndjson'),inspect.ndjson);
 // Render a bounded preview so long source/notes columns do not create a huge image.
 if (process.env.KEV_SKIP_PREVIEW!=='1') {
-  for (const [sheetName,range,file] of [['Weekly report','A1:K17','weekly-report.png'],['Weekly report','Q8:X17','weekly-assets.png'],['History','A1:J15','history.png'],['History','V8:AB15','history-assets.png'],['Tracking','A1:J15','tracking.png'],['Defender import','A1:J13','defender-import.png'],['Review','A1:D15','review.png'],['Guide','A1:B20','guide.png']]) {
+  for (const [sheetName,range,file] of [['Weekly report','A1:J17','weekly-report.png'],['Weekly report','K8:P17','weekly-tracking.png'],['Weekly report','Q8:W17','weekly-assets.png'],['History','A1:J15','history.png'],['History','V8:AD15','history-assets.png'],['Tracking','A1:J15','tracking.png'],['Defender import','A1:J13','defender-import.png'],['Review','A1:D15','review.png'],['Guide','A1:B20','guide.png']]) {
     const preview=await wb.render({sheetName,range,scale:1,format:'png'});
     await fs.writeFile(path.join(validationDir,file),new Uint8Array(await preview.arrayBuffer()));
   }

@@ -8,7 +8,7 @@ See the [project runbook](PROJECT-RUNBOOK.md) for weekly operation, setup, troub
 
 - Imports Defender CSV or XLSX results and ranks devices by overdue CISA Known Exploited Vulnerabilities (KEVs).
 - Includes every exported device, including zero counts, with Discovered, Critical and High vulnerability counts alongside the KEV measures.
-- Lets staff edit status, ServiceNow ticket references, escalation details, notes, review dates, SFSU Tag, AT Tag and Serial No. on the **Weekly report** sheet.
+- Lets staff edit status, ServiceNow ticket references, escalation, circumstances, notes, SFSU Tag, AT Tag and Serial No. on the **Weekly report** sheet.
 - Carries saved edits forward by **DeviceId**, including intentional clearing of fields.
 - Retains absent devices in a hidden **Tracking** register and records periodic snapshots and saved edits in **History**.
 - Archives the previous saved report before generating a new one. Existing output files are never overwritten.
@@ -54,13 +54,19 @@ For command-line use:
 
 ## Workbook behavior
 
-**Weekly report** shows every device in the selected export, including devices with zero KEVs or zero discovered vulnerabilities. It retains overdue KEVs as the first ranking measure. Its manual fields are values, and the colors and row review message react immediately to edits. Imported device facts and DeviceId must stay attached to the correct row; sort the complete table.
+**Weekly report** shows every device in the selected export, including devices with zero KEVs or zero discovered vulnerabilities. It retains overdue KEVs as the first ranking measure. Its manual fields are values, and status and escalation colors react immediately to edits. Review messages are on the separate **Review** sheet and update on refresh. Imported device facts and DeviceId must stay attached to the correct row; sort the complete table.
 
-**Discovered vulnerabilities**, **Critical vulnerabilities** and **High vulnerabilities** follow **All KEVs**. These are distinct vulnerability IDs per device across affected software. Critical and High are separate subsets; if software records disagree on severity, the query uses the highest reported severity for that device/vulnerability. These imported fields are not manually editable.
+**All KEVs** is followed by **Discovered vulnerabilities → Previous vulnerabilities → Vulnerability change → Critical vulnerabilities → High vulnerabilities**. Counts are distinct vulnerability IDs per device across affected software. Critical and High are separate subsets; if software records disagree on severity, the query uses the highest reported severity for that device/vulnerability. Do not edit imported fields.
+
+**Previous vulnerabilities** comes from the same DeviceId in the selected previous report's Defender import. **Vulnerability change** is current Discovered vulnerabilities minus that previous count. **KEV Change** (formerly Change) remains current overdue KEVs minus Previous overdue. Deltas show positive/negative signs and remain blank when an observation is unavailable; zero counts are valid. New devices and devices absent from the immediately previous export do not use older last-known counts. Reformatting a saved report preserves its comparison period; it does not compare that report against itself.
+
+**OS Build** sits immediately after **OS**. The updated query supplies OSBuild and, when available, OsBuildRevision; the report displays them together as text. Older exports without OSBuild show a blank, without inferring it from OSVersion or the OS name.
+
+**Escalation reason**, **Last reviewed**, **Review** and **Identity match** have been removed from Weekly report. Saved reasons, dates and identity values from older reports remain in Tracking and History, including saved edits collected during migration. Use Circumstances or Notes for escalation explanations. The separate Review sheet and internal identity checks remain; there is no longer a required escalation-reason prompt.
 
 Run the updated `DevicesByKEV.kql` to populate all three measures while retaining the KEV fields required by the tool. Despite its existing filename, the query now includes devices found in either recent inventory or vulnerability data. The standalone sample query from the design discussion does not include the KEV fields required for refresh. Zero counts mean no matching vulnerability records were returned and do not confirm assessment coverage.
 
-Previous reports and older KEV exports remain accepted. Counts absent from an older export or history snapshot stay blank, meaning unavailable. Existing history and saved manual edits are retained; current counts are never inserted into older snapshots. Older exports retain their original device coverage. New workbooks use schema 4; continue processing them with the updated utility.
+Previous reports and older KEV exports remain accepted. Counts absent from an older export or history snapshot stay blank, meaning unavailable. Existing history and saved manual edits are retained; current counts and OS builds are never inserted into older snapshots. Older exports retain their original device coverage. New workbooks use schema 5; continue processing them with the updated utility.
 
 Remediation status defaults to **—**. Blank status cells and older `Unspecified` values become **—** on refresh. **SFSU Tag**, **AT Tag** and **Serial No.** sit together immediately before DeviceId. Enter them manually as text; blank values remain blank. They carry forward by DeviceId from saved weekly reports and are retained in device history, including while a device is absent. Values are never inferred from external exports.
 

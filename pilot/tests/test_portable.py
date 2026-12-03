@@ -49,8 +49,9 @@ class PortableReportTests(unittest.TestCase):
                 if row['DeviceId'] in ('vuln-only','clean'):
                     row.update(KEVCount=0,KEVs='[]')
                 if with_counts:
-                    counts=(0,0,0) if row['DeviceId']=='clean' else (12,3,4) if name=='week3' else (8,2,3)
+                    counts=(0,0,0) if row['DeviceId']=='clean' else (4,1,1) if name=='week3' and row['DeviceId']=='zero' else (12,3,4) if name=='week3' else (8,2,3)
                     row.update(zip(p.VULNERABILITY_COLUMNS,counts))
+                    row.update(OSPlatform='Windows11',OSBuild='22631',OsBuildRevision='0042')
             with target.open('w',newline='',encoding='utf-8-sig') as stream:
                 writer=csv.DictWriter(stream,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
             return target
@@ -105,13 +106,20 @@ fs.rename = async (source, destination) => {
         self.assertTrue(all(v=='New' for v in appearance(book).values()))
         self.assertTrue(all(row[c]=='' for row in weekly(book).values() for c in p.VULNERABILITY_COLUMNS.values()))
         edited=root/'edited-first.xlsx'
-        run([node,PILOT/'tests/edit_synthetic_report.mjs',first,edited,'set'])
+        run([node,PILOT/'tests/edit_synthetic_report.mjs',first,edited,'legacy-set'])
+        legacy_book=p.read_xlsx(edited)
+        self.assertIn('Change',weekly(legacy_book)['steady'])
+        self.assertEqual(weekly(legacy_book)['steady']['Escalation reason'],'Synthetic maintenance window')
         second=refresh(export('week2',[('steady',1),('zero',0)]),'2026-11-09',edited)
         book=p.read_xlsx(second)
         self.assertEqual(set(weekly(book)),{'steady','zero'})
         self.assertEqual([weekly(book)['zero'][c] for c in p.VULNERABILITY_COLUMNS.values()],[8,2,3])
         self.assertEqual(weekly(book)['zero']['Overdue KEVs'],0)
         self.assertEqual(weekly(book)['steady']['SFSU Tag'],'000123')
+        self.assertEqual(weekly(book)['steady']['OS Build'],'22631.0042')
+        self.assertEqual(weekly(book)['steady']['Previous vulnerabilities'],'')
+        self.assertEqual(weekly(book)['steady']['Vulnerability change'],'')
+        self.assertEqual(weekly(book)['steady']['KEV Change'],0)
         self.assertEqual(appearance(book)['steady'],'')
         history=p.table_records(book['History'],'Report date')
         self.assertTrue(any(h['DeviceId']=='absent' and h['SFSU Tag']=='000123' and not h['Observed in export'] for h in history))
@@ -123,8 +131,14 @@ fs.rename = async (source, destination) => {
         env['KEV_SKIP_PREVIEW']='1'
         book=p.read_xlsx(third); rows=weekly(book)
         headers=next(r['values'] for r in book['Weekly report'] if r['values'].get('A')=='Device')
-        self.assertEqual([headers[c] for c in ('F','G','H')],list(p.VULNERABILITY_COLUMNS.values()))
-        self.assertEqual([headers[c] for c in ('U','V','W','X')],['SFSU Tag','AT Tag','Serial No.','DeviceId'])
+        self.assertEqual([headers[c] for c in ('F','I','J')],list(p.VULNERABILITY_COLUMNS.values()))
+        self.assertEqual([headers[c] for c in ('T','U','V','W')],['SFSU Tag','AT Tag','Serial No.','DeviceId'])
+        self.assertEqual([headers[c] for c in ('D','G','H','R','S')],['KEV Change','Previous vulnerabilities','Vulnerability change','OS','OS Build'])
+        self.assertTrue(all(c not in headers.values() for c in ('Change','Escalation reason','Last reviewed','Review','Identity match')))
+        self.assertEqual([rows['steady'][c] for c in ('Previous vulnerabilities','Vulnerability change')],[8,4])
+        self.assertEqual([rows['zero'][c] for c in ('Previous vulnerabilities','Vulnerability change')],[8,-4])
+        self.assertEqual([rows['absent'][c] for c in ('Previous vulnerabilities','Vulnerability change')],['',''])
+        self.assertEqual([rows['fresh'][c] for c in ('Previous vulnerabilities','Vulnerability change')],['',''])
         self.assertEqual(appearance(book),{'steady':'','zero':'','absent':'Returning','fresh':'New','vuln-only':'New','clean':'New'})
         self.assertEqual([rows['steady'][c] for c in p.VULNERABILITY_COLUMNS.values()],[12,3,4])
         self.assertEqual([rows['clean'][c] for c in p.VULNERABILITY_COLUMNS.values()],[0,0,0])
@@ -140,7 +154,7 @@ fs.rename = async (source, destination) => {
             sheet=ET.fromstring(archive.read('xl/worksheets/sheet1.xml'))
             style_xml=ET.fromstring(archive.read('xl/styles.xml'))
             styles=style_xml.find('s:cellXfs',p.NS)
-            cell=sheet.find('.//s:c[@r="U9"]',p.NS)
+            cell=sheet.find('.//s:c[@r="T9"]',p.NS)
             self.assertIn(cell.get('t'),('s','inlineStr','str'))
             format_id=styles[int(cell.get('s'))].get('numFmtId')
             formats={'49':'@',**{f.get('numFmtId'):f.get('formatCode') for f in style_xml.findall('s:numFmts/s:numFmt',p.NS)}}
@@ -151,11 +165,13 @@ fs.rename = async (source, destination) => {
             self.assertTrue(any(s.get('name')=='Tracking' and s.get('state')=='hidden'
                                 for s in ET.fromstring(archive.read('xl/workbook.xml')).find('s:sheets',p.NS)))
         for row in book['Weekly report']:
-            if row['row']>8 and row['values'].get('X') in ('absent','fresh','vuln-only','clean'):
+            if row['row']>8 and row['values'].get('W') in ('absent','fresh','vuln-only','clean'):
                 self.assertTrue(row['colors']['B'].endswith('F4B6D2'))
         upgraded=refresh('', '2026-11-16',third,upgrade=True)
         self.assertEqual(appearance(p.read_xlsx(upgraded)),appearance(book))
         self.assertEqual(weekly(p.read_xlsx(upgraded)),rows)
+        run([node,PILOT/'tests/edit_synthetic_report.mjs',third,'','check-formulas'])
+        run([sys.executable,'-B',PILOT/'tests/verify_layout.py',third,upgraded])
         cleared=root/'cleared.xlsx'
         run([node,PILOT/'tests/edit_synthetic_report.mjs',third,cleared,'clear'])
         final=refresh(root/'week3.csv','2026-11-23',cleared)
@@ -163,12 +179,28 @@ fs.rename = async (source, destination) => {
         self.assertEqual(row['Remediation status'],'—')
         self.assertEqual(row['SFSU Tag'],'')
         self.assertEqual(row['AT Tag'],'AT-steady')
+        self.assertEqual(row['Previous vulnerabilities'],12)
+        self.assertEqual(row['Vulnerability change'],0)
+        self.assertEqual(weekly(book)['clean']['Previous vulnerabilities'],0)
+        self.assertEqual(weekly(book)['clean']['Vulnerability change'],0)
+        tracking=next(r for r in p.table_records(book['Tracking'],'DeviceId') if r['DeviceId']=='steady')
+        self.assertEqual(tracking['EscalationReason'],'Synthetic maintenance window')
+        self.assertEqual(tracking['IdentityMatch'],'Verified DeviceId')
+        self.assertIsInstance(tracking['LastReviewed'],int)
+        history=p.table_records(book['History'],'Report date')
+        self.assertTrue(any(h['Event']=='Saved edits' and h['Escalation reason']=='Synthetic maintenance window' for h in history))
+        self.assertTrue(all(h['Escalation reason']=='Synthetic maintenance window' and h['Last reviewed']==tracking['LastReviewed']
+                            for h in history if h['DeviceId']=='steady' and h['SnapshotId']!=first_snapshot))
+        # New utility must still accept an old export after a fully populated report.
+        older_source=refresh(export('old-export',[('steady',1)],with_counts=False),'2026-11-30',final)
+        older_row=weekly(p.read_xlsx(older_source))['steady']
+        self.assertEqual([older_row[c] for c in ('Discovered vulnerabilities','Previous vulnerabilities','Vulnerability change','OS Build')],['',12,'',''])
         self.assertTrue(any(h['Event']=='Saved edits' and h['DeviceId']=='steady' and h['SFSU Tag']==''
                             for h in p.table_records(book['History'],'Report date')))
         self.assertFalse((deploy/'scripts/__pycache__').exists())
         self.assertTrue((deploy/'archive').is_dir())
         self.assertTrue((deploy/'validation/weekly-assets.png').is_file())
-        self.assertEqual(len(list((deploy/'archive').glob('*.xlsx'))),4)
+        self.assertEqual(len(list((deploy/'archive').glob('*.xlsx'))),5)
         print('Synthetic deployment and previews: '+str(deploy))
 
 

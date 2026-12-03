@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from tracking_state import (ASSET_FIELDS, REGISTER_EXTRA, STATUSES, VULNERABILITY_COLUMNS, collect_saved_edits,
-                            finalize_snapshot, normalize_manual)
+                            finalize_snapshot, format_os_build, normalize_manual)
 
 NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -412,9 +412,7 @@ def prepare(export, report_date, previous=None, legacy_paths=()):
             if t["LegacyColor"] or any(t.get(h) for h in ("ServiceNowTickets", "Circumstances", "Notes", *ASSET_FIELDS)) or t["RemediationStatus"] != "—" or t["NeedsEscalation"] == "Yes":
                 review("Tracked device not observed", t["DeviceName"], t["DeviceId"], "Tracking retained. Absence from this export does not establish remediation.")
         if t["IdentityMatch"] in ("Unique name match; verify", "Unverified DeviceId"):
-            review("Verify migrated identity", t["DeviceName"], t["DeviceId"], "Legacy annotations matched by unique full name. Verify, then set IdentityMatch to Verified DeviceId.")
-        if t["NeedsEscalation"] == "Yes" and not t["EscalationReason"]:
-            review("Escalation reason needed", t["DeviceName"], t["DeviceId"], "Blue legacy highlight preserved. Add the reason progress is difficult.")
+            review("Verify migrated identity", t["DeviceName"], t["DeviceId"], "Legacy annotations require identity verification. Ask the report maintainer to verify DeviceId and reconcile the retained identity record.")
         if t["RemediationStatus"] == "Ticket open" and not t["ServiceNowTickets"]:
             review("Ticket number needed", t["DeviceName"], t["DeviceId"], "Ticket-open status has no ServiceNow ticket reference.")
     output = []
@@ -422,9 +420,13 @@ def prepare(export, report_date, previous=None, legacy_paths=()):
         device_id, key = row["DeviceId"], normal(row["DeviceName"])
         t = tracked[device_id]
         previous_count = None
+        previous_vulnerabilities = None
         comparison_method = "No comparable previous record"
         if device_id in prev:
             previous_count = prev[device_id]["OverdueKEVs"]
+            previous_vulnerabilities = prev[device_id].get('DiscoveredVulnerabilities')
+            if previous_vulnerabilities == '':
+                previous_vulnerabilities = None
             comparison_method = "DeviceId"
         elif baseline and key in baseline and all_names[key] == 1:
             previous_count = baseline[key]["count"]
@@ -440,6 +442,7 @@ def prepare(export, report_date, previous=None, legacy_paths=()):
         if row.get("MissingDueDateKEVs", 0):
             review("CISA due date missing", row["DeviceName"], device_id, "At least one KEV has no due date and cannot be classified as overdue.")
         output.append({"device": row, "previous": previous_count, "comparison": comparison_method,
+                       "previousVulnerabilities": previous_vulnerabilities, "osBuild": format_os_build(row),
                        "appearance": '' if device_id in previous_weekly_ids else 'Returning' if device_id in known_ids else 'New',
                        "recentUsers": format_recent_users(row.get("RecentUsers", ""), row.get("OSPlatform", ""))})
     if previous:
@@ -496,6 +499,8 @@ def prepare_existing_report(path):
     report = []
     appearances = {normal(h['DeviceId']): h.get('Weekly appearance', '') for h in history
                    if h.get('SnapshotId') == guide.get('Snapshot id') and h.get('Event') == 'Generated'}
+    comparisons = {normal(h['DeviceId']): h.get('Previous vulnerabilities', '') for h in history
+                   if h.get('SnapshotId') == guide.get('Snapshot id') and h.get('Event') == 'Generated'}
     saved_rows = {normal(row['DeviceId']): row for row in report_rows}
     order = {normal(row['DeviceId']): index for index, row in enumerate(report_rows)}
     devices = sorted(records,
@@ -503,12 +508,15 @@ def prepare_existing_report(path):
     for device in devices:
         row = saved_rows.get(normal(device['DeviceId']), {})
         previous = row.get("Previous overdue", "")
+        previous_vulnerabilities = row.get('Previous vulnerabilities', comparisons.get(normal(device['DeviceId']), ''))
         report.append({"device": device, "previous": previous if previous != "" else None,
+                       "previousVulnerabilities": previous_vulnerabilities if previous_vulnerabilities != '' else None,
+                       "osBuild": format_os_build(device),
                        "comparison": "Saved comparison",
                        "appearance": appearances.get(normal(device['DeviceId']), ''),
                        "recentUsers": format_recent_users(device.get("RecentUsers", ""), device.get("OSPlatform", ""))})
     reviews = [[r["Review item"], r["Device"], r["DeviceId"], r["Detail"]]
-               for r in table_records(book["Review"], "Review item")]
+               for r in table_records(book["Review"], "Review item") if r["Review item"] != 'Escalation reason needed']
     for device in devices:
         if normal(device['DeviceId']) not in saved_rows:
             reviews.append(['Report row restored', device['DeviceName'], device['DeviceId'],

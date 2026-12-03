@@ -266,6 +266,73 @@ class DirectEditingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'Imported field changed'):
                     self.collect(weekly)
 
+    def test_removed_weekly_fields_are_retained_across_new_layout_refreshes(self):
+        weekly=copy.deepcopy(self.weekly)
+        weekly[0].update({'Escalation reason':'Saved legacy reason','Last reviewed':'2026-11-08',
+                          'Identity match':'Verified DeviceId'})
+        register,history,_=self.collect(weekly)
+        snapshot=s.finalize_snapshot(dict(tracking=register,records=self.records,reportDate='2026-11-16'),history)
+        register,history=snapshot['tracking'],snapshot['history']
+        original_history=copy.deepcopy(history)
+        expected={f:register[0][f] for f in ('EscalationReason','LastReviewed','IdentityMatch')}
+        for row in weekly:
+            for column in ('Escalation reason','Last reviewed','Identity match'):
+                row.pop(column)
+        for version in (2,3,4,5):
+            with self.subTest(version=version):
+                guide={'Report date':'2026-11-16','Schema version':version,'Snapshot id':snapshot['snapshotId']}
+                retained,saved,changes=self.collect(weekly,register,history,guide)
+                self.assertEqual({f:retained[0][f] for f in expected},expected)
+                self.assertEqual(changes,{})
+                self.assertEqual(saved,original_history)
+
+    def test_previous_vulnerabilities_use_only_the_selected_previous_export(self):
+        prior=copy.deepcopy(self.records)
+        prior[0].update(DiscoveredVulnerabilities=0,CriticalVulnerabilities=0,HighVulnerabilities=0)
+        # A stale register count must not become the previous report observation.
+        register=copy.deepcopy(self.register)
+        register[1]['LastDiscoveredVulnerabilities']=999
+        current=[dict(d,DiscoveredVulnerabilities=12,CriticalVulnerabilities=3,HighVulnerabilities=4)
+                 for d in self.records]
+        current.append(dict(current[0],DeviceId='same-host-new-id'))
+        for previous_records,expected in [(prior,{'one':0,'two':None,'same-host-new-id':None}),
+                                          (prior[:1],{'one':0,'two':None,'same-host-new-id':None}),
+                                          ([dict(prior[0],DiscoveredVulnerabilities='')],
+                                           {'one':None,'two':None,'same-host-new-id':None})]:
+            with self.subTest(expected=expected), patch.object(p,'read_export',return_value=current), \
+                 patch.object(p,'read_xlsx',return_value={'Weekly report':[]}), \
+                 patch.object(p,'table_records',return_value=self.weekly), \
+                 patch.object(p,'load_saved_state',return_value=(copy.deepcopy(register),previous_records,self.guide,[],{})):
+                result=p.prepare('source.csv','2026-11-23','old.xlsx')
+            self.assertEqual({r['device']['DeviceId']:r['previousVulnerabilities'] for r in result['report']},expected)
+
+    def test_os_build_edits_are_rejected(self):
+        weekly=copy.deepcopy(self.weekly)
+        weekly[0]['OS Build']='22631.1234'
+        with self.assertRaisesRegex(ValueError,'Imported field changed.*OS Build'):
+            self.collect(weekly)
+
+    def test_reformat_preserves_comparison_period_and_legacy_unknowns(self):
+        records=[dict(d,DiscoveredVulnerabilities=12,CriticalVulnerabilities=3,HighVulnerabilities=4)
+                 for d in self.records]
+        guide=dict(self.guide,**{'Defender source':'source.csv','Previous report date':'2026-11-02'})
+        for old_header,previous,expected in [('Change',None,None),('KEV Change',0,0),('KEV Change',20,20)]:
+            weekly=copy.deepcopy(self.weekly)
+            for row in weekly:
+                row.update({'Previous overdue':0,old_header:1})
+                if previous is not None:
+                    row['Previous vulnerabilities']=previous
+            book={'Guide':[], 'Defender import':[], 'Weekly report':[], 'Review':[]}
+            with self.subTest(previous=previous), patch.object(p,'read_xlsx',return_value=book), \
+                 patch.object(p,'load_saved_state',return_value=(copy.deepcopy(self.register),records,guide,self.history,{})), \
+                 patch.object(p,'table_records',side_effect=lambda rows,header:
+                              records if header=='DeviceId' else weekly if header=='Device' else []):
+                result=p.prepare_existing_report('old.xlsx')
+            self.assertEqual(result['previousDate'],'2026-11-02')
+            self.assertTrue(all(r['previous']==0 for r in result['report']))
+            self.assertTrue(all(r['previousVulnerabilities']==expected for r in result['report']))
+            self.assertEqual(result['history'][:len(self.history)],self.history)
+
 
 if __name__=='__main__':
     unittest.main(verbosity=2)
